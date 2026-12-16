@@ -838,9 +838,10 @@ svg text {
 
 .river__svg {
   position: absolute;
-  inset: 2px 0 0 0;
+  top: 2px;
+  left: 13px;
   display: block;
-  width: 100%;
+  width: calc(100% - 26px);
   height: calc(100% - 2px);
   overflow: visible;
 }
@@ -961,10 +962,11 @@ svg text {
 
 .river__meta {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: flex-end;
   gap: 4px 10px;
+  min-width: 193px;
   font-size: 12.5px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -974,7 +976,9 @@ svg text {
 .scrub-badge {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
+  min-width: 55px;
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.02em;
@@ -2014,6 +2018,7 @@ svg text {
 
   .river__meta {
     grid-area: meta;
+    min-width: 0;
   }
 
   .graph-metrics {
