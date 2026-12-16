@@ -1,9 +1,12 @@
-import { state, selectedStep, setSelectedStep, getEffectiveStep, isLiveView, playTimer, setPlayTimer, customRange, setCustomRange, showHeatmap, setShowHeatmap, showPlanDetails, setShowPlanDetails, getProjectedDevices, computeRoomStats } from "./state.js";
+import { state, selectedStep, setSelectedStep, getEffectiveStep, isLiveView, playTimer, setPlayTimer, customRange, setCustomRange, getProjectedDevices, computeRoomStats } from "./state.js";
 import { load, formatLastMeasurement } from "./api.js";
-import { renderPlan, deviceIconSvg } from "./plan.js";
+import { renderPlan, slotBadgeHtml } from "./plan.js";
 import { renderInspector } from "./inspector.js";
-import { largeSparkline, attachSparklineInteractions } from "./charts.js";
-import { fmt, tempColor, thermostatIsOff, modeInfo, isoToDatetimeLocal, datetimeLocalToIso } from "./helpers.js";
+import { largeSparkline, riverTimeline, attachSparklineInteractions } from "./charts.js";
+import { fmt, thermostatIsOff, modeInfo, isoToDatetimeLocal, datetimeLocalToIso } from "./helpers.js";
+
+const PLAY_ICON = `<path d="M4.5 3.2a.7.7 0 0 1 1.06-.6l7.2 4.8a.7.7 0 0 1 0 1.2l-7.2 4.8a.7.7 0 0 1-1.06-.6V3.2Z" />`;
+const PAUSE_ICON = `<path d="M5 3h2v10H5V3Zm6 0h2v10h-2V3Z" />`;
 
 export function setStatus(cls, msg) {
   const badge = document.getElementById("status-dot");
@@ -24,14 +27,21 @@ export function updateStatusHeader() {
   }
 }
 
+function sourceLabel() {
+  const src = state && state.source ? String(state.source) : "";
+  if (src.startsWith("postgres")) return "PostgreSQL";
+  if (/\.(db|sqlite3?)$/i.test(src) || src.startsWith("sqlite")) return "SQLite";
+  if (src.endsWith(".json")) return "db.json";
+  return src || "–";
+}
+
 export function updateFooter() {
   const footer = document.getElementById("snapshot-info");
   const sourceCode = document.getElementById("source");
   if (!state) return;
   const count = state.snapshots || 0;
-  const dbType = state.db_type || "sqlite";
-  if (footer) footer.textContent = `${count} Snapshots im Speicher`;
-  if (sourceCode) sourceCode.textContent = dbType === "postgres" ? "PostgreSQL" : "SQLite";
+  if (footer) footer.textContent = `${count} Messpunkte`;
+  if (sourceCode) sourceCode.textContent = sourceLabel();
 }
 
 export function updateKPIs(devices) {
@@ -49,17 +59,17 @@ export function updateKPIs(devices) {
   const kpiHealth = document.getElementById("kpi-health");
   const kpiHealthSub = document.getElementById("kpi-health-sub");
 
-  if (kpiTemp) kpiTemp.textContent = avgTemp != null ? `${fmt(avgTemp)}°C` : "–";
-  if (kpiHum) kpiHum.textContent = avgHum != null ? `${fmt(avgHum, 0)}%` : "–";
+  if (kpiTemp) kpiTemp.textContent = avgTemp != null ? `${fmt(avgTemp)} °C` : "–";
+  if (kpiHum) kpiHum.textContent = avgHum != null ? `${fmt(avgHum, 0)} %` : "–";
   if (kpiHeat) kpiHeat.textContent = heatCount > 0 ? `${heatCount} aktiv` : "Standby";
   if (kpiTempSpread && roomTemps.length) {
     const minT = Math.min(...roomTemps);
     const maxT = Math.max(...roomTemps);
-    kpiTempSpread.textContent = `Min ${fmt(minT)}° · Max ${fmt(maxT)}°C`;
+    kpiTempSpread.textContent = `Min ${fmt(minT)}° · Max ${fmt(maxT)}°`;
   }
   const bats = devices.map((d) => d.battery).filter((v) => v != null);
   const minBat = bats.length ? Math.min(...bats) : null;
-  if (kpiHealth) kpiHealth.textContent = minBat != null ? `Min ${minBat}%` : "100%";
+  if (kpiHealth) kpiHealth.textContent = minBat != null ? `Min ${minBat} %` : "100 %";
   if (kpiHealthSub) kpiHealthSub.textContent = `${devices.length} Geräte aktiv`;
 }
 
@@ -67,6 +77,8 @@ export function updateScrubberUI() {
   const scrubber = document.getElementById("scrub-range");
   const badge = document.getElementById("scrub-badge");
   const label = document.getElementById("scrub-label");
+  const marker = document.getElementById("river-marker");
+  const liveBtn = document.getElementById("scrub-live");
 
   if (!state || !state.snapshots || state.snapshots <= 1) {
     if (scrubber) {
@@ -75,10 +87,12 @@ export function updateScrubberUI() {
       scrubber.value = 0;
     }
     if (badge) {
-      badge.textContent = "AKTUELL";
+      badge.textContent = "Live";
       badge.className = "scrub-badge live";
     }
     if (label) label.textContent = "Messung 1 / 1";
+    if (marker) marker.style.display = "none";
+    if (liveBtn) liveBtn.classList.add("is-live");
     return;
   }
 
@@ -89,6 +103,11 @@ export function updateScrubberUI() {
     scrubber.max = max;
     scrubber.value = step;
   }
+  if (marker) {
+    marker.style.display = "";
+    marker.style.setProperty("--p", max > 0 ? (step / max).toFixed(4) : 0);
+  }
+  if (liveBtn) liveBtn.classList.toggle("is-live", isLiveView());
 
   if (badge && label) {
     const timestamps = state.timestamps || [];
@@ -98,15 +117,29 @@ export function updateScrubberUI() {
       : `#${step + 1}`;
 
     if (isLiveView()) {
-      badge.textContent = "AKTUELL";
+      badge.textContent = "Live";
       badge.className = "scrub-badge live";
-      label.textContent = `Live · ${timeStr}`;
+      label.textContent = timeStr;
     } else {
-      badge.textContent = "VERLAUF";
+      badge.textContent = "Verlauf";
       badge.className = "scrub-badge history";
       label.textContent = timeStr;
     }
   }
+}
+
+export function renderRiver(devices) {
+  const svg = document.getElementById("river-svg");
+  if (!svg) return;
+  const stepsCount = state && state.snapshots ? state.snapshots : 0;
+  const values = [];
+  for (let s = 0; s < stepsCount; s++) {
+    const temps = devices
+      .map((d) => (d.history && d.history[s] ? d.history[s].temperature : null))
+      .filter((v) => v != null);
+    values.push(temps.length ? temps.reduce((a, b) => a + b, 0) / temps.length : null);
+  }
+  svg.innerHTML = riverTimeline(values);
 }
 
 export function setStep(newStep) {
@@ -116,14 +149,17 @@ export function setStep(newStep) {
   renderAll();
 }
 
+function stopPlayback() {
+  if (!playTimer) return;
+  clearInterval(playTimer);
+  setPlayTimer(null);
+  const playIcon = document.getElementById("scrub-play-icon");
+  if (playIcon) playIcon.innerHTML = PLAY_ICON;
+}
+
 export function togglePlayback() {
   if (playTimer) {
-    clearInterval(playTimer);
-    setPlayTimer(null);
-    const playIcon = document.getElementById("scrub-play-icon");
-    if (playIcon) {
-      playIcon.innerHTML = `<path d="M4.5 3.2a.7.7 0 0 1 1.06-.6l7.2 4.8a.7.7 0 0 1 0 1.2l-7.2 4.8a.7.7 0 0 1-1.06-.6V3.2Z" />`;
-    }
+    stopPlayback();
     return;
   }
 
@@ -133,22 +169,16 @@ export function togglePlayback() {
   }
 
   const playIcon = document.getElementById("scrub-play-icon");
-  if (playIcon) {
-    playIcon.innerHTML = `<path d="M5 3h2v10H5V3Zm6 0h2v10h-2V3Z" />`;
-  }
+  if (playIcon) playIcon.innerHTML = PAUSE_ICON;
 
   const timer = setInterval(() => {
     if (!state || !state.snapshots) {
-      clearInterval(timer);
-      setPlayTimer(null);
-      if (playIcon) playIcon.innerHTML = `<path d="M4.5 3.2a.7.7 0 0 1 1.06-.6l7.2 4.8a.7.7 0 0 1 0 1.2l-7.2 4.8a.7.7 0 0 1-1.06-.6V3.2Z" />`;
+      stopPlayback();
       return;
     }
     const current = getEffectiveStep();
     if (current >= state.snapshots - 1) {
-      clearInterval(timer);
-      setPlayTimer(null);
-      if (playIcon) playIcon.innerHTML = `<path d="M4.5 3.2a.7.7 0 0 1 1.06-.6l7.2 4.8a.7.7 0 0 1 0 1.2l-7.2 4.8a.7.7 0 0 1-1.06-.6V3.2Z" />`;
+      stopPlayback();
     } else {
       setStep(current + 1);
     }
@@ -165,6 +195,7 @@ export function renderAll() {
   updateFooter();
   updateKPIs(devices);
   updateScrubberUI();
+  renderRiver(devices);
 }
 
 export function initControls() {
@@ -172,12 +203,7 @@ export function initControls() {
 
   const scrubber = document.getElementById("scrub-range");
   scrubber?.addEventListener("input", (e) => {
-    if (playTimer) {
-      clearInterval(playTimer);
-      setPlayTimer(null);
-      const playIcon = document.getElementById("scrub-play-icon");
-      if (playIcon) playIcon.innerHTML = `<path d="M4.5 3.2a.7.7 0 0 1 1.06-.6l7.2 4.8a.7.7 0 0 1 0 1.2l-7.2 4.8a.7.7 0 0 1-1.06-.6V3.2Z" />`;
-    }
+    stopPlayback();
     setStep(Number(e.target.value));
   });
 
@@ -205,16 +231,15 @@ export function initControls() {
     document.documentElement.setAttribute("data-theme", "dark");
   }
 
-  initModalControls();
+  initChronology();
 }
 
-export function initModalControls() {
-  const modal = document.getElementById("timerange-modal");
-  const btnOpens = document.querySelectorAll("#btn-timerange, #btn-timerange-plan");
+export function initChronology() {
+  const section = document.getElementById("timerange-modal");
+  const openers = document.querySelectorAll("#btn-timerange, #btn-timerange-plan");
   const btnClose = document.getElementById("modal-close-btn");
   const applyBtn = document.getElementById("modal-apply-btn");
   const backBtn = document.getElementById("modal-back-btn");
-  const modalCard = document.getElementById("modal-card");
   const startInput = document.getElementById("modal-start");
   const endInput = document.getElementById("modal-end");
   const checkboxesContainer = document.getElementById("modal-device-checkboxes");
@@ -230,27 +255,35 @@ export function initModalControls() {
   const countBadge = document.getElementById("modal-devices-count-badge");
   const filterPills = document.getElementById("modal-filter-pills");
 
-  if (!modal) return;
+  if (!section) return;
+  let openedBy = null;
 
   const populateCheckboxes = () => {
     if (!checkboxesContainer) return;
     const devices = state && state.devices ? state.devices : [];
     checkboxesContainer.innerHTML = devices
-      .map(
-        (d) => `
-          <label class="device-checkbox-item modal-checkbox-item" data-kind="${d.kind}">
+      .map((d) => {
+        const loc = d.location && d.location !== d.room
+          ? (d.location.startsWith(d.room) ? d.location.slice(d.room.length).trim() : d.location)
+          : "";
+        const sub = loc || (d.kind === "sensor" ? "Klima-Sensor" : "Thermostat");
+        return `
+          <label class="check">
             <input type="checkbox" name="device-select" value="${d.slot}" data-kind="${d.kind}" checked />
-            <span style="display:inline-flex;align-items:center;gap:6px;">
-              ${deviceIconSvg(d.kind === "sensor", 14)}
-              <strong>${d.room}</strong> (${d.location || d.kind})
-            </span>
+            ${slotBadgeHtml(d, true)}
+            <span><strong>${d.room}</strong> <span class="dim">· ${sub}</span></span>
           </label>
-        `
-      )
+        `;
+      })
       .join("");
   };
 
-  const openModal = async () => {
+  const showForm = () => {
+    if (stepForm) stepForm.hidden = false;
+    if (stepGraph) stepGraph.hidden = true;
+  };
+
+  const openPanel = async () => {
     if (!state) {
       await load(false);
     }
@@ -265,21 +298,35 @@ export function initModalControls() {
       }
     }
     populateCheckboxes();
-    modal.style.display = "flex";
-  };
-
-  const closeModal = () => {
-    modal.style.display = "none";
-    if (modalCard) modalCard.classList.remove("is-expanded");
-    if (stepForm) stepForm.style.display = "block";
-    if (stepGraph) stepGraph.style.display = "none";
+    showForm();
     if (graphsContainer) graphsContainer.innerHTML = "";
+    section.hidden = false;
+    section.classList.add("is-open");
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    section.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+    btnClose?.focus({ preventScroll: true });
   };
 
-  btnOpens.forEach((b) => b.addEventListener("click", openModal));
-  btnClose?.addEventListener("click", closeModal);
-  modal.addEventListener("click", (e) => {
-    if (e.target === modal) closeModal();
+  const closePanel = () => {
+    section.hidden = true;
+    section.classList.remove("is-open");
+    showForm();
+    if (graphsContainer) graphsContainer.innerHTML = "";
+    if (openedBy && typeof openedBy.focus === "function") {
+      openedBy.focus({ preventScroll: true });
+    }
+  };
+
+  openers.forEach((b) =>
+    b.addEventListener("click", () => {
+      openedBy = b;
+      openPanel();
+    })
+  );
+  btnClose?.addEventListener("click", closePanel);
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !section.hidden) closePanel();
   });
 
   selectAllBtn?.addEventListener("click", () => {
@@ -302,7 +349,7 @@ export function initModalControls() {
     checkboxesContainer?.querySelectorAll("input[type=checkbox]").forEach((cb) => (cb.checked = false));
   });
 
-  document.querySelectorAll(".preset-btn[data-preset]").forEach((btn) => {
+  document.querySelectorAll(".preset-btn, .chip[data-preset]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const preset = btn.dataset.preset;
       const now = new Date();
@@ -321,19 +368,16 @@ export function initModalControls() {
   });
 
   backBtn?.addEventListener("click", () => {
-    if (modalCard) modalCard.classList.remove("is-expanded");
-    if (stepForm) stepForm.style.display = "block";
-    if (stepGraph) stepGraph.style.display = "none";
+    showForm();
   });
 
-  // Filter Pills (All / Thermostats / Sensors)
-  filterPills?.querySelectorAll(".filter-pill").forEach((pill) => {
+  filterPills?.querySelectorAll(".filter-pill, .chip[data-filter]").forEach((pill) => {
     pill.addEventListener("click", () => {
-      filterPills.querySelectorAll(".filter-pill").forEach((p) => p.classList.remove("active"));
+      filterPills.querySelectorAll(".filter-pill, .chip[data-filter]").forEach((p) => p.classList.remove("active"));
       pill.classList.add("active");
       const filter = pill.dataset.filter;
       let visibleCount = 0;
-      graphsContainer?.querySelectorAll(".modal-chart-box").forEach((box) => {
+      graphsContainer?.querySelectorAll(".graph-block").forEach((box) => {
         const match = filter === "all" || box.dataset.kind === filter;
         box.style.display = match ? "" : "none";
         if (match) visibleCount++;
@@ -351,9 +395,8 @@ export function initModalControls() {
     setCustomRange({ start: startVal, end: endVal });
     await load(false);
 
-    if (modalCard) modalCard.classList.add("is-expanded");
-    if (stepForm) stepForm.style.display = "none";
-    if (stepGraph) stepGraph.style.display = "flex";
+    if (stepForm) stepForm.hidden = true;
+    if (stepGraph) stepGraph.hidden = false;
 
     const selectedSlots = Array.from(
       checkboxesContainer?.querySelectorAll("input[type=checkbox]:checked") || []
@@ -372,8 +415,7 @@ export function initModalControls() {
       countBadge.textContent = `${activeDevices.length} von ${allDevs.length} Geräten`;
     }
 
-    // Reset filter pill to 'all'
-    filterPills?.querySelectorAll(".filter-pill").forEach((p) => {
+    filterPills?.querySelectorAll(".filter-pill, .chip[data-filter]").forEach((p) => {
       p.classList.toggle("active", p.dataset.filter === "all");
     });
 
@@ -383,7 +425,6 @@ export function initModalControls() {
           const isSensor = d.kind === "sensor";
           const off = thermostatIsOff(d);
           const mInfo = modeInfo(d);
-          const color = tempColor(d.temperature);
 
           const temps = (d.history || []).map((h) => h.temperature).filter((t) => t != null);
           const minT = temps.length ? Math.min(...temps) : null;
@@ -391,87 +432,92 @@ export function initModalControls() {
           const avgT = temps.length ? temps.reduce((a, b) => a + b, 0) / temps.length : null;
           const curT = temps.length ? temps[temps.length - 1] : null;
 
-          const hums = isSensor
-            ? (d.history || []).map((h) => h.humidity).filter((h) => h != null)
-            : [];
+          const hums = isSensor ? (d.history || []).map((h) => h.humidity).filter((h) => h != null) : [];
           const minH = hums.length ? Math.min(...hums) : null;
           const maxH = hums.length ? Math.max(...hums) : null;
           const curH = hums.length ? hums[hums.length - 1] : null;
 
-          const batStr = d.battery != null ? `${fmt(d.battery, 0)}%` : "–";
+          const batStr = d.battery != null ? `${fmt(d.battery, 0)} %` : "–";
           const rssiStr = d.rssi != null ? `${d.rssi} dBm` : "–";
 
           const metricItems = [
             `
-              <div class="modal-device-m">
-                <span class="m-label">Ist-Temperatur</span>
-                <span class="m-val" style="color:${color}">${fmt(curT)}°C</span>
-                <span class="m-sub">Min ${fmt(minT)}° · Max ${fmt(maxT)}° · Ø ${fmt(avgT)}°</span>
+              <div class="graph-metric">
+                <span class="k">Ist-Temperatur</span>
+                <span class="v">${fmt(curT)} °C</span>
+                <span class="note">Min ${fmt(minT)}° · Max ${fmt(maxT)}° · Ø ${fmt(avgT)}°</span>
               </div>
             `,
             !isSensor
               ? `
-                <div class="modal-device-m">
-                  <span class="m-label">Zieltemperatur</span>
-                  <span class="m-val">${off ? "0°C (Aus)" : `${fmt(d.target_temperature)}°C`}</span>
-                  <span class="m-sub">${mInfo.label}</span>
+                <div class="graph-metric">
+                  <span class="k">Zieltemperatur</span>
+                  <span class="v">${off ? "0 °C (Aus)" : `${fmt(d.target_temperature)} °C`}</span>
+                  <span class="note">${mInfo.label}</span>
                 </div>
               `
               : `
-                <div class="modal-device-m">
-                  <span class="m-label">Luftfeuchtigkeit</span>
-                  <span class="m-val" style="color:var(--good)">${fmt(curH, 0)}% rF</span>
-                  <span class="m-sub">Min ${fmt(minH, 0)}% · Max ${fmt(maxH, 0)}%</span>
+                <div class="graph-metric">
+                  <span class="k">Luftfeuchtigkeit</span>
+                  <span class="v">${fmt(curH, 0)} % rF</span>
+                  <span class="note">Min ${fmt(minH, 0)} % · Max ${fmt(maxH, 0)} %</span>
                 </div>
               `,
             `
-              <div class="modal-device-m">
-                <span class="m-label">Batterie</span>
-                <span class="m-val">${batStr}</span>
-                <span class="m-sub">${d.battery != null && d.battery < 40 ? "Niedrig" : "OK"}</span>
+              <div class="graph-metric">
+                <span class="k">Batterie</span>
+                <span class="v">${batStr}</span>
+                <span class="note">${d.battery != null && d.battery < 40 ? "Niedrig" : "OK"}</span>
               </div>
             `,
             `
-              <div class="modal-device-m">
-                <span class="m-label">Funk-Signal</span>
-                <span class="m-val">${rssiStr}</span>
-                <span class="m-sub">Telemetrie</span>
+              <div class="graph-metric">
+                <span class="k">Funk-Signal</span>
+                <span class="v">${rssiStr}</span>
+                <span class="note">Telemetrie</span>
               </div>
             `,
           ].join("");
 
+          const hasHum = isSensor && hums.length > 0;
           const tempGraphHtml = `
-            <div class="modal-subgraph-label">
-              <span>Temperaturverlauf (°C)</span>
+            <div class="chart">
+              <div class="chart__cap"><span>Temperaturverlauf (°C)</span><span>${fmt(curT)} °C</span></div>
+              ${largeSparkline(d.history, "temperature", !isSensor ? "target_temperature" : null)}
             </div>
-            ${largeSparkline(d.history, "temperature", !isSensor ? "target_temperature" : null)}
           `;
 
-          const humGraphHtml = isSensor && hums.length
+          const humGraphHtml = hasHum
             ? `
-              <div class="modal-subgraph-label" style="margin-top:14px;">
-                <span>Luftfeuchteverlauf (% rF)</span>
-                <span style="font-weight:400;color:var(--muted);font-size:0.72rem;">Aktuell ${fmt(curH, 0)}%</span>
+              <div class="chart">
+                <div class="chart__cap"><span>Luftfeuchteverlauf (% rF)</span><span>Aktuell ${fmt(curH, 0)} %</span></div>
+                ${largeSparkline(d.history, "humidity", null)}
               </div>
-              ${largeSparkline(d.history, "humidity", null)}
             `
             : "";
 
+          const loc = d.location && d.location !== d.room
+            ? (d.location.startsWith(d.room) ? d.location.slice(d.room.length).trim() : d.location)
+            : "";
+          const sub = loc ? `· ${loc}` : "";
+
           return `
-            <div class="chart-box modal-chart-box" data-kind="${d.kind}">
-              <div class="modal-chart-header">
-                <span class="modal-chart-title">
-                  ${deviceIconSvg(isSensor, 18)}
-                  <span><strong>${d.slot}:</strong> ${d.room} — ${d.location || (isSensor ? "Klima-Sensor" : "Radiator-Thermostat")}</span>
-                </span>
-                <span class="state-pill ${mInfo.cls}">${mInfo.short}</span>
-              </div>
-              <div class="modal-device-metrics-bar">
+            <article class="graph-block" data-kind="${d.kind}">
+              <header class="graph-block__head">
+                <h3 class="graph-block__title">
+                  ${slotBadgeHtml(d, true)}
+                  <span>${d.room} <span class="dim">${sub}</span></span>
+                </h3>
+                <span class="state ${mInfo.cls}">${mInfo.short}</span>
+              </header>
+              <div class="graph-metrics">
                 ${metricItems}
               </div>
-              ${tempGraphHtml}
-              ${humGraphHtml}
-            </div>
+              <div class="graph-charts${hasHum ? " has-two" : ""}">
+                ${tempGraphHtml}
+                ${humGraphHtml}
+              </div>
+            </article>
           `;
         })
         .join("");

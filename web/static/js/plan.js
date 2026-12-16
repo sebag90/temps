@@ -1,219 +1,223 @@
-import { ROOMS, APARTMENT_OUTLINE, SLOT_POS, VIEW_W, VIEW_H } from "./constants.js";
-import { px, py, el, fmt, tempColor, roomThermalFill, thermostatIsOff } from "./helpers.js";
+import { ROOMS, APARTMENT_OUTLINE, SLOT_POS, SLOTS, VIEW_W, VIEW_H } from "./constants.js";
+import { px, py, el, fmt, tempColor, roomThermalFill, thermostatIsOff, slotSort } from "./helpers.js";
 import { activeSlot, showHeatmap, showPlanDetails } from "./state.js";
 import { selectSlot } from "./inspector.js";
 
-export function renderPlan(devices, roomStats) {
-  const svg = document.getElementById("plan");
-  if (!svg) return;
-  svg.setAttribute("viewBox", `0 0 ${VIEW_W} ${VIEW_H}`);
-  svg.replaceChildren();
-
-  const gridGroup = el("g", { class: "blueprint-layer" });
-  for (let gx = 0; gx <= 53; gx += 5) {
-    gridGroup.appendChild(
-      el("line", {
-        x1: px(gx),
-        y1: py(0) - 8,
-        x2: px(gx),
-        y2: py(28) + 8,
-        class: "blueprint-grid",
-      })
-    );
-  }
-  for (let gy = 0; gy <= 28; gy += 4) {
-    gridGroup.appendChild(
-      el("line", {
-        x1: px(0) - 8,
-        y1: py(gy),
-        x2: px(53) + 8,
-        y2: py(gy),
-        class: "blueprint-grid",
-      })
-    );
-  }
-  svg.appendChild(gridGroup);
-
-  const activeDevice = devices.find((d) => d.slot === activeSlot);
-  const activeRoomName = activeDevice ? activeDevice.room : null;
-
-  for (const room of ROOMS) {
-    const rStat = roomStats.get(room.name);
-    const avgTemp = rStat ? rStat.avgTemp : null;
-    const pts = room.points.map(([x, y]) => `${px(x)},${py(y)}`).join(" ");
-
-    const rGroup = el("g", {
-      class: `room-group${activeRoomName === room.name ? " selected" : ""}`,
-      "data-room": room.name,
-    });
-
-    const poly = el("polygon", {
-      points: pts,
-      class: "room",
-      style: `fill: ${roomThermalFill(avgTemp, showHeatmap)}`,
-    });
-    rGroup.appendChild(poly);
-
-    const lx = px(room.label[0]);
-    const ly = py(room.label[1]);
-    const labelEl = el("text", { x: lx, y: ly, class: "room-label" });
-    labelEl.textContent = room.name;
-    rGroup.appendChild(labelEl);
-
-    if (showPlanDetails && avgTemp != null && room.name !== "Flur") {
-      const subParts = [`Ø ${fmt(avgTemp)}°C`];
-      if (rStat && rStat.humidity != null) {
-        subParts.push(`${fmt(rStat.humidity, 0)}% rF`);
-      }
-      const subEl = el("text", { x: lx, y: ly + 15, class: "room-sublabel" });
-      subEl.textContent = subParts.join(" · ");
-      rGroup.appendChild(subEl);
-    }
-
-    rGroup.addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (rStat && rStat.devices.length) {
-        const preferred =
-          rStat.devices.find((d) => d.kind === "sensor") || rStat.devices[0];
-        selectSlot(preferred.slot);
-      }
-    });
-
-    svg.appendChild(rGroup);
-  }
-
-  const outlinePts = APARTMENT_OUTLINE.map(([x, y]) => `${px(x)},${py(y)}`).join(" ");
-  svg.appendChild(el("polygon", { points: outlinePts, class: "apartment-outline" }));
-
-  for (const device of devices) {
-    svg.appendChild(renderDevice(device));
-  }
-}
-
-export function deviceIcon(isSensor, cx, cy) {
-  const g = el("g", { class: "device-icon", transform: `translate(${cx},${cy})` });
+function deviceIcon(isSensor, cx, cy) {
+  const g = el("g", { class: "device-icon", transform: `translate(${cx},${cy})`, "aria-hidden": "true" });
   if (isSensor) {
-    g.appendChild(
-      el("path", {
-        transform: "scale(0.78) translate(-12,-12)",
-        d: "M15 13V5c0-1.66-1.34-3-3-3S9 3.34 9 5v8c-1.21.91-2 2.37-2 4 0 2.76 2.24 5 5 5s5-2.24 5-5c0-1.63-.79-3.09-2-4z",
-      })
-    );
+    g.appendChild(el("path", { d: "M -1.5 -4.2 a 1.5 1.5 0 0 1 3 0 v 4.4 a 2.5 2.5 0 1 1 -3 0 Z" }));
+    g.appendChild(el("path", { class: "device-icon__fine", d: "M 0 -2.4 v 4.4" }));
+    g.appendChild(el("circle", { class: "device-icon__dot", cx: 0, cy: 2.2, r: 1.1 }));
   } else {
-    g.appendChild(el("rect", { x: -9, y: -7.5, width: 18, height: 12, rx: 2.5 }));
-    for (const x of [-4.5, 0, 4.5]) {
-      g.appendChild(el("line", { x1: x, y1: -7.5, x2: x, y2: 4.5 }));
-    }
-    g.appendChild(el("line", { x1: -6.5, y1: 4.5, x2: -6.5, y2: 7.5 }));
-    g.appendChild(el("line", { x1: 6.5, y1: 4.5, x2: 6.5, y2: 7.5 }));
+    g.appendChild(el("rect", { x: -5.2, y: -4.3, width: 10.4, height: 6.8, rx: 1.5 }));
+    g.appendChild(el("path", { d: "M -1.75 -4.3 v 6.8 M 1.75 -4.3 v 6.8" }));
+    g.appendChild(el("path", { d: "M -3.7 2.5 v 1.9 M 3.7 2.5 v 1.9" }));
   }
   return g;
 }
 
-export function deviceIconSvg(isSensor, size = 24) {
-  if (isSensor) {
-    return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="currentColor" aria-hidden="true"><path d="M15 13V5c0-1.66-1.34-3-3-3S9 3.34 9 5v8c-1.21.91-2 2.37-2 4 0 2.76 2.24 5 5 5s5-2.24 5-5c0-1.63-.79-3.09-2-4z"/></svg>`;
+function buildPlan(svg) {
+  svg.setAttribute("viewBox", `0 0 ${VIEW_W} ${VIEW_H}`);
+  svg.replaceChildren();
+
+  const roomsLayer = el("g", { class: "plan-rooms" });
+  for (const room of ROOMS) {
+    const pts = room.points.map(([x, y]) => `${px(x)},${py(y)}`).join(" ");
+    const group = el("g", {
+      class: "room-group",
+      "data-room": room.name,
+      tabindex: "0",
+      role: "button",
+    });
+    const poly = el("polygon", { points: pts, class: "room" });
+    const label = el("text", { class: "room-label", x: px(room.label[0]), y: py(room.label[1]) });
+    label.textContent = room.name;
+    const sub = el("text", { class: "room-sub", x: px(room.label[0]), y: py(room.label[1]) + 17 });
+    group.append(poly, label, sub);
+
+    const activate = () => {
+      if (group.dataset.slot) selectSlot(group.dataset.slot);
+    };
+    group.addEventListener("click", activate);
+    group.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        activate();
+      }
+    });
+
+    roomsLayer.appendChild(group);
   }
-  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7.5 6v12M12 6v12M16.5 6v12M7 18v3M17 18v3"/></svg>`;
+  svg.appendChild(roomsLayer);
+
+  const outlinePts = APARTMENT_OUTLINE.map(([x, y]) => `${px(x)},${py(y)}`).join(" ");
+  svg.appendChild(el("polygon", { points: outlinePts, class: "apartment-outline" }));
+
+  const devicesLayer = el("g", { class: "plan-devices" });
+  const slots = Object.keys(SLOTS).sort((a, b) => slotSort(a) - slotSort(b));
+  for (const slot of slots) {
+    const meta = SLOTS[slot];
+    const isSensor = meta.kind === "sensor";
+    const [gx, gy] = SLOT_POS[slot] || [26, 14];
+    const cx = px(gx);
+    const cy = py(gy);
+
+    const group = el("g", {
+      class: `device ${meta.kind}`,
+      "data-slot": slot,
+      "data-room": meta.room,
+      tabindex: "0",
+      role: "button",
+    });
+
+    group.appendChild(el("circle", { class: "heating-halo", cx, cy, r: isSensor ? 16 : 16.5 }));
+    group.appendChild(el("circle", { class: "active-ring", cx, cy, r: 15.5 }));
+
+    if (isSensor) {
+      group.appendChild(el("rect", { class: "marker", x: cx - 8.5, y: cy - 8.5, width: 17, height: 17, rx: 2.6 }));
+    } else {
+      group.appendChild(el("circle", { class: "marker", cx, cy, r: 10 }));
+    }
+
+    group.appendChild(deviceIcon(isSensor, cx, cy));
+
+    const title = el("title");
+    group.appendChild(title);
+
+    const activate = () => selectSlot(slot);
+    group.addEventListener("click", activate);
+    group.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        activate();
+      }
+    });
+
+    devicesLayer.appendChild(group);
+  }
+  svg.appendChild(devicesLayer);
+
+  const readout = el("g", { class: "plan-readout" });
+  svg.appendChild(readout);
+
+  svg.dataset.built = "1";
 }
 
-export function renderDevice(device) {
-  const [gx, gy] = SLOT_POS[device.slot] || [26, 14];
-  const cx = px(gx);
-  const cy = py(gy);
-  const color = tempColor(device.temperature);
-  const heating = device.heating;
-  const off = thermostatIsOff(device);
-  const isSensor = device.kind === "sensor";
-  const isActive = device.slot === activeSlot;
+export function renderPlan(devices, roomStats) {
+  const svg = document.getElementById("plan");
+  if (!svg) return;
+  if (svg.dataset.built !== "1") buildPlan(svg);
 
-  const group = el("g", {
-    class: `device ${device.kind}${heating ? " heating" : ""}${off ? " off" : ""}${isActive ? " active" : ""}`,
-    "data-slot": device.slot,
+  const activeDevice = devices.find((d) => d.slot === activeSlot);
+  const activeRoomName = activeDevice ? activeDevice.room : null;
+
+  svg.querySelectorAll(".room-group").forEach((group) => {
+    const roomName = group.dataset.room;
+    const stat = roomStats.get(roomName);
+    const avgTemp = stat ? stat.avgTemp : null;
+    const poly = group.querySelector(".room");
+    const sub = group.querySelector(".room-sub");
+
+    poly.style.fill = roomThermalFill(avgTemp, showHeatmap);
+    group.classList.toggle("selected", activeRoomName === roomName);
+
+    const preferred = stat && stat.devices.length
+      ? stat.devices.find((d) => d.kind === "sensor") || stat.devices[0]
+      : null;
+    if (preferred) group.dataset.slot = preferred.slot;
+    else delete group.dataset.slot;
+
+    let subText = "";
+    if (showPlanDetails && avgTemp != null && roomName !== "Flur") {
+      subText = `${fmt(avgTemp)}°`;
+      if (stat && stat.humidity != null) subText += ` · ${fmt(stat.humidity, 0)}%`;
+    }
+    sub.textContent = subText;
+
+    const label = `Raum ${roomName}${avgTemp != null ? `, ${fmt(avgTemp)} Grad` : ""}`;
+    group.setAttribute("aria-label", label);
   });
 
-  if (!isSensor) {
-    for (let dx = -12; dx <= 12; dx += 6) {
-      group.appendChild(
-        el("line", {
-          x1: cx + dx,
-          y1: cy - 19,
-          x2: cx + dx,
-          y2: cy - 15,
-          class: "radiator-fin",
-        })
-      );
+  const readout = svg.querySelector(".plan-readout");
+  readout.replaceChildren();
+
+  svg.querySelectorAll(".device").forEach((group) => {
+    const slot = group.dataset.slot;
+    const device = devices.find((d) => d.slot === slot);
+    if (!device) {
+      group.style.display = "none";
+      return;
     }
-  }
+    group.style.display = "";
+    const isSensor = device.kind === "sensor";
+    const off = thermostatIsOff(device);
+    const heating = Boolean(device.heating);
+    const active = device.slot === activeSlot;
 
-  group.appendChild(el("circle", { cx, cy, r: 24, class: "halo" }));
-
-  if (isSensor) {
-    const size = 27;
-    group.appendChild(
-      el("rect", {
-        x: cx - size / 2,
-        y: cy - size / 2,
-        width: size,
-        height: size,
-        rx: 7,
-        class: "marker",
-        fill: color,
-      })
+    group.setAttribute(
+      "class",
+      `device ${device.kind}${heating ? " heating" : ""}${off ? " off" : ""}${active ? " active" : ""}`
     );
-  } else {
-    group.appendChild(
-      el("circle", {
-        cx,
-        cy,
-        r: 14,
-        class: "marker",
-        fill: color,
-      })
-    );
-  }
 
-  group.appendChild(deviceIcon(isSensor, cx, cy));
+    const marker = group.querySelector(".marker");
+    marker.style.fill = tempColor(device.temperature);
 
-  let pillLabel = `${fmt(device.temperature)}°`;
-  if (showPlanDetails) {
-    if (isSensor && device.humidity != null) {
-      pillLabel = `${fmt(device.temperature)}° · ${fmt(device.humidity, 0)}%`;
-    } else if (!isSensor && !off && device.target_temperature != null && device.target_temperature > 5.5) {
-      pillLabel = `${fmt(device.temperature)}° → ${fmt(device.target_temperature, 0)}°`;
-    } else if (off) {
-      pillLabel = `${fmt(device.temperature)}° · AUS`;
+    let label = `${fmt(device.temperature)}°`;
+    if (isSensor && device.humidity != null) label += ` · ${fmt(device.humidity, 0)}%`;
+    else if (!isSensor && off) label += " · Aus";
+    else if (!isSensor && device.target_temperature != null && device.target_temperature > 5.5) {
+      label += ` → ${fmt(device.target_temperature, 0)}°`;
     }
-  }
 
-  const pillW = Math.max(46, pillLabel.length * 6.6 + 12);
-  const pillH = 18;
-  const pillY = cy + 25;
+    group.setAttribute(
+      "aria-label",
+      `${device.room}${device.location && device.location !== device.room ? `, ${device.location}` : ""}, ${fmt(device.temperature)} Grad${isSensor ? "" : off ? ", ausgeschaltet" : device.target_temperature != null ? `, Ziel ${fmt(device.target_temperature)} Grad` : ""}`
+    );
+    group.querySelector("title").textContent = `${slot} · ${device.room}${device.location && device.location !== device.room ? ` · ${device.location}` : ""} · ${label}`;
 
-  group.appendChild(
-    el("rect", {
-      x: cx - pillW / 2,
-      y: pillY - pillH / 2,
-      width: pillW,
-      height: pillH,
-      rx: 5,
-      class: "readout-pill",
-    })
-  );
+    if (!active) return;
 
-  const tempText = el("text", { x: cx, y: pillY, class: "temp-text" });
-  tempText.textContent = pillLabel;
-  group.appendChild(tempText);
+    const [gx, gy] = SLOT_POS[slot] || [26, 14];
+    const cx = px(gx);
+    const cy = py(gy);
+    const width = Math.max(44, label.length * 6.2 + 14);
+    const height = 18;
+    const above = gy >= 25;
+    const ry = above ? cy - 27 : cy + 27;
 
-  group.addEventListener("click", (e) => {
-    e.stopPropagation();
-    selectSlot(device.slot);
+    const rect = el("rect", {
+      x: cx - width / 2,
+      y: ry - height / 2,
+      width,
+      height,
+      rx: 2,
+    });
+    const text = el("text", { x: cx, y: ry + 0.5 });
+    text.textContent = label;
+    readout.append(rect, text);
   });
-  return group;
 }
 
 export function updateActiveHighlight() {
+  const active = document.querySelector(".device.active");
+  const activeRoom = active ? active.dataset.room : null;
   document.querySelectorAll(".device").forEach((node) => {
     node.classList.toggle("active", node.dataset.slot === activeSlot);
   });
+  document.querySelectorAll(".room-group").forEach((group) => {
+    group.classList.toggle("selected", group.dataset.room === activeRoom);
+  });
+}
+
+export function slotBadgeHtml(device, small = false) {
+  const off = thermostatIsOff(device);
+  const classes = [
+    "slot-badge",
+    device.kind === "sensor" ? "slot-badge--sensor" : "",
+    small ? "slot-badge--sm" : "",
+    off ? "slot-badge--off" : "",
+  ].filter(Boolean).join(" ");
+  const style = off ? "" : ` style="background:${tempColor(device.temperature)}"`;
+  return `<span class="${classes}"${style} aria-hidden="true">${device.slot}</span>`;
 }

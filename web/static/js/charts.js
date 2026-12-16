@@ -1,5 +1,7 @@
 import { fmt, escapeAttr, chartTimeLabel, el } from "./helpers.js";
 
+let sparkSeq = 0;
+
 export function getTargetAt(history, targetKey, idx) {
   if (!targetKey) return null;
   if (history[idx] && history[idx][targetKey] != null) {
@@ -24,21 +26,36 @@ export function getTargetAt(history, targetKey, idx) {
   return null;
 }
 
-export function sparkline(history, key, targetKey, activeStepIdx = null) {
-  const w = 360;
-  const h = 112;
-  const pad = { top: 16, right: 14, bottom: 18, left: 34 };
-  const values = (history || []).map((h) => h[key]).filter((v) => v != null);
+function smoothPath(points) {
+  if (!points.length) return "";
+  if (points.length === 1) return `M ${points[0][0].toFixed(1)} ${points[0][1].toFixed(1)}`;
+  let d = `M ${points[0][0].toFixed(1)} ${points[0][1].toFixed(1)}`;
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = points[i - 1] || points[i];
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    const p3 = points[i + 2] || p2;
+    const c1x = p1[0] + (p2[0] - p0[0]) / 6;
+    const c1y = p1[1] + (p2[1] - p0[1]) / 6;
+    const c2x = p2[0] - (p3[0] - p1[0]) / 6;
+    const c2y = p2[1] - (p3[1] - p1[1]) / 6;
+    d += ` C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`;
+  }
+  return d;
+}
+
+function buildSpark(history, key, targetKey, opts) {
+  const { w, h, pad, strokeWidth, fontSize, activeStepIdx = null } = opts;
+  const values = (history || []).map((point) => point[key]).filter((v) => v != null);
   if (!values.length) return `<svg class="spark" viewBox="0 0 ${w} ${h}"></svg>`;
 
   const targetPoints = targetKey
-    ? (history || []).map((p) => {
-        if (p.on === false || p.mode === "off") return 0;
-        return p[targetKey];
-      }).filter((v) => v != null)
+    ? (history || [])
+        .map((p) => (p.on === false || p.mode === "off" ? 0 : p[targetKey]))
+        .filter((v) => v != null)
     : [];
-
   const activeTargets = targetPoints.filter((t) => t > 0);
+
   let min = Math.min(...values, ...(activeTargets.length ? activeTargets : []));
   let max = Math.max(...values, ...(activeTargets.length ? activeTargets : []));
   if (key === "temperature") {
@@ -63,13 +80,9 @@ export function sparkline(history, key, targetKey, activeStepIdx = null) {
       if (!point || point[key] == null) return null;
       let targetVal = null;
       if (targetKey) {
-        if (point.on === false || point.mode === "off") {
-          targetVal = 0;
-        } else if (point[targetKey] != null) {
-          targetVal = point[targetKey];
-        } else {
-          targetVal = getTargetAt(history, targetKey, i);
-        }
+        if (point.on === false || point.mode === "off") targetVal = 0;
+        else if (point[targetKey] != null) targetVal = point[targetKey];
+        else targetVal = getTargetAt(history, targetKey, i);
       }
       return {
         i,
@@ -85,65 +98,69 @@ export function sparkline(history, key, targetKey, activeStepIdx = null) {
   const pts = ptsArray.map((p) => `${p.x},${p.y}`).join(" ");
   const area = `${ptsArray[0].x},${h - pad.bottom} ${pts} ${ptsArray[ptsArray.length - 1].x},${h - pad.bottom}`;
   const unit = key === "humidity" ? "%" : "°";
-  const strokeColor = key === "humidity" ? "#0d9488" : "#0284c7";
-  const fillColor = key === "humidity" ? "rgba(13, 148, 136, 0.13)" : "rgba(2, 132, 199, 0.13)";
   const midVal = (min + max) / 2;
-  const seriesData = escapeAttr(JSON.stringify(ptsArray.map(({ x, y, val, target, label }) => ({ x, y, val, target, label }))));
+  const seriesData = escapeAttr(JSON.stringify(ptsArray.map(({ x: pxv, y: pyv, val, target, label }) => ({ x: pxv, y: pyv, val, target, label }))));
+  const gid = `sparkWash${++sparkSeq}`;
 
   const targetPtsArray = targetKey
     ? history
         .map((point, i) => {
           if (!point) return null;
           let val = null;
-          if (point.on === false || point.mode === "off") {
-            val = 0;
-          } else if (point[targetKey] != null) {
-            val = point[targetKey];
-          } else {
-            val = getTargetAt(history, targetKey, i);
-          }
+          if (point.on === false || point.mode === "off") val = 0;
+          else if (point[targetKey] != null) val = point[targetKey];
+          else val = getTargetAt(history, targetKey, i);
           if (val == null) return null;
-          return {
-            i,
-            x: Number(x(i).toFixed(1)),
-            y: Number(y(val).toFixed(1)),
-            val,
-          };
+          return { i, x: Number(x(i).toFixed(1)), y: Number(y(val).toFixed(1)), val };
         })
         .filter(Boolean)
     : [];
 
   const targetPts = targetPtsArray.map((p) => `${p.x},${p.y}`).join(" ");
   const targetPolyline = targetPtsArray.length
-    ? `<polyline points="${targetPts}" fill="none" stroke="#f97316" stroke-width="1.5"
-               stroke-dasharray="4 3" stroke-linejoin="round" stroke-linecap="round" />`
+    ? `<polyline class="spark-target-line" points="${targetPts}" stroke-width="${strokeWidth * 0.7}" />`
     : "";
 
   const latestTarget = targetPtsArray.length ? targetPtsArray[targetPtsArray.length - 1].val : null;
   const lastTargetPt = targetPtsArray.length ? targetPtsArray[targetPtsArray.length - 1] : null;
   const targetLabelText = latestTarget != null ? (latestTarget <= 0 ? `Ziel 0${unit} (Aus)` : `Ziel ${fmt(latestTarget)}${unit}`) : "";
   const targetLabel = latestTarget != null && lastTargetPt
-    ? `<text x="${w - pad.right}" y="${Math.max(pad.top + 8, Math.min(h - pad.bottom - 4, lastTargetPt.y - 4)).toFixed(1)}" fill="#f97316" font-family="JetBrains Mono, monospace" font-size="9.5" text-anchor="end">
-         ${targetLabelText}</text>`
+    ? `<text class="spark-target-label" x="${(w - pad.right).toFixed(1)}" y="${Math.max(pad.top + fontSize, Math.min(h - pad.bottom - 4, lastTargetPt.y - 5)).toFixed(1)}" text-anchor="end" font-size="${fontSize}">${targetLabelText}</text>`
     : "";
 
+  let activeDot = "";
+  if (activeStepIdx != null && activeStepIdx >= 0) {
+    const idx = Math.min(activeStepIdx, history.length - 1);
+    const point = history[idx];
+    if (point && point[key] != null) {
+      activeDot = `<circle class="spark-active" cx="${x(idx).toFixed(1)}" cy="${y(point[key]).toFixed(1)}" r="${strokeWidth + 1.4}" />`;
+    }
+  }
+
+  const modClass = key === "humidity" ? " spark--humidity" : "";
+
   return `
-    <svg class="spark" viewBox="0 0 ${w} ${h}"
+    <svg class="spark${modClass}" viewBox="0 0 ${w} ${h}"
          data-unit="${unit}" data-top="${pad.top}" data-bottom="${h - pad.bottom}"
          data-right="${w - pad.right}" data-points="${seriesData}">
-      <line x1="${pad.left}" y1="${pad.top}" x2="${w - pad.right}" y2="${pad.top}" stroke="var(--line)" stroke-width="1" stroke-dasharray="2 3" />
-      <line x1="${pad.left}" y1="${y(midVal).toFixed(1)}" x2="${w - pad.right}" y2="${y(midVal).toFixed(1)}" stroke="var(--line)" stroke-width="1" stroke-dasharray="2 3" />
-      <line x1="${pad.left}" y1="${h - pad.bottom}" x2="${w - pad.right}" y2="${h - pad.bottom}" stroke="var(--line)" stroke-width="1" />
+      <defs>
+        <linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
+          <stop class="spark-stop-a" offset="0" />
+          <stop class="spark-stop-b" offset="1" />
+        </linearGradient>
+      </defs>
+      <line class="spark-grid" x1="${pad.left}" y1="${y(midVal).toFixed(1)}" x2="${w - pad.right}" y2="${y(midVal).toFixed(1)}" />
+      <line class="spark-base" x1="${pad.left}" y1="${h - pad.bottom}" x2="${w - pad.right}" y2="${h - pad.bottom}" />
 
-      <polygon points="${area}" fill="${fillColor}" />
-      <polyline points="${pts}" fill="none" stroke="${strokeColor}" stroke-width="2.2"
-                stroke-linejoin="round" stroke-linecap="round" />
+      <polygon points="${area}" fill="url(#${gid})" />
+      <polyline class="spark-line" points="${pts}" fill="none" stroke-width="${strokeWidth}" />
       ${targetPolyline}
       ${targetLabel}
+      ${activeDot}
 
-      <text x="${pad.left - 5}" y="${pad.top + 3}" fill="var(--muted)" font-family="JetBrains Mono, monospace" font-size="9.5" text-anchor="end">${fmt(max, key === "humidity" ? 0 : 1)}${unit}</text>
-      <text x="${pad.left - 5}" y="${y(midVal) + 3}" fill="var(--muted)" font-family="JetBrains Mono, monospace" font-size="9.5" text-anchor="end">${fmt(midVal, key === "humidity" ? 0 : 1)}${unit}</text>
-      <text x="${pad.left - 5}" y="${h - pad.bottom + 3}" fill="var(--muted)" font-family="JetBrains Mono, monospace" font-size="9.5" text-anchor="end">${fmt(min, key === "humidity" ? 0 : 1)}${unit}</text>
+      <text class="spark-axis" x="${pad.left - 6}" y="${pad.top + fontSize * 0.3}" text-anchor="end" font-size="${fontSize}">${fmt(max, key === "humidity" ? 0 : 1)}${unit}</text>
+      <text class="spark-axis" x="${pad.left - 6}" y="${(y(midVal) + fontSize * 0.3).toFixed(1)}" text-anchor="end" font-size="${fontSize}">${fmt(midVal, key === "humidity" ? 0 : 1)}${unit}</text>
+      <text class="spark-axis" x="${pad.left - 6}" y="${h - pad.bottom + fontSize * 0.3}" text-anchor="end" font-size="${fontSize}">${fmt(min, key === "humidity" ? 0 : 1)}${unit}</text>
 
       <rect class="spark-hit" x="${pad.left}" y="${pad.top}"
             width="${w - pad.left - pad.right}" height="${h - pad.top - pad.bottom}" />
@@ -151,130 +168,59 @@ export function sparkline(history, key, targetKey, activeStepIdx = null) {
   `;
 }
 
+export function sparkline(history, key, targetKey, activeStepIdx = null) {
+  return buildSpark(history, key, targetKey, {
+    w: 360,
+    h: 112,
+    pad: { top: 14, right: 10, bottom: 16, left: 34 },
+    strokeWidth: 1.9,
+    fontSize: 9.5,
+    activeStepIdx,
+  });
+}
+
 export function largeSparkline(history, key, targetKey) {
-  const w = 780;
-  const h = 160;
-  const pad = { top: 20, right: 20, bottom: 24, left: 44 };
-  const values = (history || []).map((h) => h[key]).filter((v) => v != null);
-  if (!values.length) return `<svg class="spark large-spark" viewBox="0 0 ${w} ${h}"></svg>`;
+  return buildSpark(history, key, targetKey, {
+    w: 780,
+    h: 160,
+    pad: { top: 18, right: 16, bottom: 22, left: 42 },
+    strokeWidth: 2.2,
+    fontSize: 10,
+  });
+}
 
-  const targetPoints = targetKey
-    ? (history || []).map((p) => {
-        if (p.on === false || p.mode === "off") return 0;
-        return p[targetKey];
-      }).filter((v) => v != null)
-    : [];
-
-  const activeTargets = targetPoints.filter((t) => t > 0);
-  let min = Math.min(...values, ...(activeTargets.length ? activeTargets : []));
-  let max = Math.max(...values, ...(activeTargets.length ? activeTargets : []));
-  if (key === "temperature") {
-    min -= 2.5;
-    max += 2.5;
+export function riverTimeline(values) {
+  const clean = (values || []).map((v) => (v == null || Number.isNaN(Number(v)) ? null : Number(v)));
+  const indices = [];
+  const nums = [];
+  clean.forEach((v, i) => {
+    if (v != null) {
+      indices.push(i);
+      nums.push(v);
+    }
+  });
+  const defs = `<defs><linearGradient id="riverWash" x1="0" y1="0" x2="0" y2="1"><stop class="river__stop-a" offset="0" /><stop class="river__stop-b" offset="1" /></linearGradient></defs>`;
+  if (nums.length < 2) {
+    return `${defs}<line class="river__baseline" x1="0" y1="42" x2="800" y2="42" />`;
   }
-  if (min === max) {
-    min -= 1;
-    max += 1;
-  }
-  const span = max - min || 1;
-  const n = Math.max(history.length - 1, 1);
-  const x = (i) => pad.left + (i / n) * (w - pad.left - pad.right);
-  const y = (v) => {
-    if (v <= 0) return h - pad.bottom;
-    const clampedV = Math.max(min, Math.min(max, v));
-    return pad.top + (1 - (clampedV - min) / span) * (h - pad.top - pad.bottom);
-  };
 
-  const ptsArray = history
-    .map((point, i) => {
-      if (!point || point[key] == null) return null;
-      let targetVal = null;
-      if (targetKey) {
-        if (point.on === false || point.mode === "off") {
-          targetVal = 0;
-        } else if (point[targetKey] != null) {
-          targetVal = point[targetKey];
-        } else {
-          targetVal = getTargetAt(history, targetKey, i);
-        }
-      }
-      return {
-        i,
-        x: Number(x(i).toFixed(1)),
-        y: Number(y(point[key]).toFixed(1)),
-        val: point[key],
-        target: targetVal,
-        label: chartTimeLabel(point.collected_at) || `#${i + 1}`,
-      };
-    })
-    .filter(Boolean);
+  const n = clean.length - 1 || 1;
+  const minV = Math.min(...nums);
+  const maxV = Math.max(...nums);
+  const span = Math.max(0.8, maxV - minV);
+  const x = (i) => (i / n) * 800;
+  const y = (v) => 10 + (1 - (v - minV) / span) * 26;
 
-  const pts = ptsArray.map((p) => `${p.x},${p.y}`).join(" ");
-  const area = `${ptsArray[0].x},${h - pad.bottom} ${pts} ${ptsArray[ptsArray.length - 1].x},${h - pad.bottom}`;
-  const unit = key === "humidity" ? "%" : "°";
-  const strokeColor = key === "humidity" ? "#0d9488" : "#0284c7";
-  const fillColor = key === "humidity" ? "rgba(13, 148, 136, 0.13)" : "rgba(2, 132, 199, 0.13)";
-  const midVal = (min + max) / 2;
-  const seriesData = escapeAttr(JSON.stringify(ptsArray.map(({ x, y, val, target, label }) => ({ x, y, val, target, label }))));
-
-  const targetPtsArray = targetKey
-    ? history
-        .map((point, i) => {
-          if (!point) return null;
-          let val = null;
-          if (point.on === false || point.mode === "off") {
-            val = 0;
-          } else if (point[targetKey] != null) {
-            val = point[targetKey];
-          } else {
-            val = getTargetAt(history, targetKey, i);
-          }
-          if (val == null) return null;
-          return {
-            i,
-            x: Number(x(i).toFixed(1)),
-            y: Number(y(val).toFixed(1)),
-            val,
-          };
-        })
-        .filter(Boolean)
-    : [];
-
-  const targetPts = targetPtsArray.map((p) => `${p.x},${p.y}`).join(" ");
-  const targetPolyline = targetPtsArray.length
-    ? `<polyline points="${targetPts}" fill="none" stroke="#f97316" stroke-width="2"
-               stroke-dasharray="6 4" stroke-linejoin="round" stroke-linecap="round" />`
-    : "";
-
-  const latestTarget = targetPtsArray.length ? targetPtsArray[targetPtsArray.length - 1].val : null;
-  const lastTargetPt = targetPtsArray.length ? targetPtsArray[targetPtsArray.length - 1] : null;
-  const targetLabelText = latestTarget != null ? (latestTarget <= 0 ? `Ziel 0${unit} (Aus)` : `Ziel ${fmt(latestTarget)}${unit}`) : "";
-  const targetLabel = latestTarget != null && lastTargetPt
-    ? `<text x="${w - pad.right}" y="${Math.max(pad.top + 10, Math.min(h - pad.bottom - 6, lastTargetPt.y - 6)).toFixed(1)}" fill="#f97316" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600" text-anchor="end">
-         ${targetLabelText}</text>`
-    : "";
+  const pts = indices.map((i) => [x(i), y(clean[i])]);
+  const line = smoothPath(pts);
+  const area = `${line} L ${pts[pts.length - 1][0].toFixed(1)} 58 L ${pts[0][0].toFixed(1)} 58 Z`;
+  const current = smoothPath(pts.map(([pxv, pyv]) => [pxv, Math.min(55, pyv + 7)]));
 
   return `
-    <svg class="spark large-spark" viewBox="0 0 ${w} ${h}"
-         data-unit="${unit}" data-top="${pad.top}" data-bottom="${h - pad.bottom}"
-         data-right="${w - pad.right}" data-points="${seriesData}">
-      <line x1="${pad.left}" y1="${pad.top}" x2="${w - pad.right}" y2="${pad.top}" stroke="var(--line)" stroke-width="1" stroke-dasharray="3 3" />
-      <line x1="${pad.left}" y1="${y(midVal).toFixed(1)}" x2="${w - pad.right}" y2="${y(midVal).toFixed(1)}" stroke="var(--line)" stroke-width="1" stroke-dasharray="3 3" />
-      <line x1="${pad.left}" y1="${h - pad.bottom}" x2="${w - pad.right}" y2="${h - pad.bottom}" stroke="var(--line)" stroke-width="1.2" />
-
-      <polygon points="${area}" fill="${fillColor}" />
-      <polyline points="${pts}" fill="none" stroke="${strokeColor}" stroke-width="2.5"
-                stroke-linejoin="round" stroke-linecap="round" />
-      ${targetPolyline}
-      ${targetLabel}
-
-      <text x="${pad.left - 8}" y="${pad.top + 4}" fill="var(--muted)" font-family="JetBrains Mono, monospace" font-size="10" text-anchor="end">${fmt(max, key === "humidity" ? 0 : 1)}${unit}</text>
-      <text x="${pad.left - 8}" y="${y(midVal) + 4}" fill="var(--muted)" font-family="JetBrains Mono, monospace" font-size="10" text-anchor="end">${fmt(midVal, key === "humidity" ? 0 : 1)}${unit}</text>
-      <text x="${pad.left - 8}" y="${h - pad.bottom + 4}" fill="var(--muted)" font-family="JetBrains Mono, monospace" font-size="10" text-anchor="end">${fmt(min, key === "humidity" ? 0 : 1)}${unit}</text>
-
-      <rect class="spark-hit" x="${pad.left}" y="${pad.top}"
-            width="${w - pad.left - pad.right}" height="${h - pad.top - pad.bottom}" />
-    </svg>
+    ${defs}
+    <path class="river__area" d="${area}" />
+    <path class="river__current" d="${current}" />
+    <path class="river__line" d="${line}" />
   `;
 }
 
@@ -307,15 +253,12 @@ export function attachSparklineInteractions(root = document) {
     cursor.style.display = "none";
     const vline = el("line", { class: "spark-cursor-line", y1: top, y2: bottom });
     const dot = el("circle", { class: "spark-cursor-dot", r: 3.4 });
-    const tipBg = el("rect", { class: "spark-cursor-bg", rx: 4, height: tipH });
+    const tipBg = el("rect", { class: "spark-cursor-bg", rx: 2, height: tipH });
     const tipValue = el("text", { class: "spark-cursor-value" });
     const tipTarget = hasTarget ? el("text", { class: "spark-cursor-target" }) : null;
     const tipTime = el("text", { class: "spark-cursor-time" });
-    if (tipTarget) {
-      cursor.append(vline, dot, tipBg, tipValue, tipTarget, tipTime);
-    } else {
-      cursor.append(vline, dot, tipBg, tipValue, tipTime);
-    }
+    if (tipTarget) cursor.append(vline, dot, tipBg, tipValue, tipTarget, tipTime);
+    else cursor.append(vline, dot, tipBg, tipValue, tipTime);
     svg.appendChild(cursor);
 
     const nearestPoint = (pointerX) => {
@@ -351,9 +294,7 @@ export function attachSparklineInteractions(root = document) {
       const targetStr = tipTarget && p.target != null
         ? (p.target <= 0 ? `Ziel: 0${unit} (Aus)` : `Ziel: ${fmt(p.target)}${unit}`)
         : "";
-      if (tipTarget) {
-        tipTarget.textContent = targetStr;
-      }
+      if (tipTarget) tipTarget.textContent = targetStr;
       const longestText = Math.max(valueText.length, p.label.length, targetStr.length);
       const tipW = Math.max(56, longestText * 5.8 + 12);
       let tipX = p.x + 8;

@@ -1,6 +1,6 @@
 import { state, activeSlot, setActiveSlot, getEffectiveStep, getProjectedDevices, computeRoomStats } from "./state.js";
 import { tempColor, fmt, thermostatIsOff, modeInfo, rssiQuality, slotSort } from "./helpers.js";
-import { deviceIconSvg, renderPlan, updateActiveHighlight } from "./plan.js";
+import { slotBadgeHtml, renderPlan, updateActiveHighlight } from "./plan.js";
 import { sparkline, attachSparklineInteractions } from "./charts.js";
 
 export function selectSlot(slot) {
@@ -35,10 +35,6 @@ export function renderOverviewInspector(panel, devices, roomStats) {
     .filter((r) => r.avgTemp != null)
     .sort((a, b) => b.avgTemp - a.avgTemp);
 
-  const minR = sortedRooms.length ? Math.min(...sortedRooms.map((r) => r.avgTemp)) : 16;
-  const maxR = sortedRooms.length ? Math.max(...sortedRooms.map((r) => r.avgTemp)) : 23;
-  const span = Math.max(2, maxR - minR + 1.5);
-
   const stepsCount = state ? state.snapshots || 0 : 0;
   const aptHistory = [];
   for (let s = 0; s < stepsCount; s++) {
@@ -55,63 +51,34 @@ export function renderOverviewInspector(panel, devices, roomStats) {
     }
   }
 
-  const sortedDevices = [...devices].sort((a, b) => slotSort(a.slot) - slotSort(b.slot));
-
   panel.innerHTML = `
-    <div class="details-topbar">
-      <span class="mono-tag" style="font-family:var(--font-mono);font-size:0.72rem;font-weight:700;color:var(--accent)">WOHNUNGS-INSPEKTOR</span>
-      <span style="font-family:var(--font-mono);font-size:0.7rem;color:var(--muted)">${sortedRooms.length} Räume · ${devices.length} Geräte</span>
-    </div>
+    <header class="insp-head">
+      <h2>Raumklima</h2>
+      <p class="insp-sub">${sortedRooms.length} Räume mit Messwerten · ${devices.length} Geräte</p>
+    </header>
 
-    <div class="details-head">
-      <div>
-        <div class="details-title">Raumklima-Spiegel</div>
-        <div class="details-sub">Klicke auf einen Raum oder ein Gerät für Einzel-Telemetrie</div>
-      </div>
-    </div>
-
-    <div class="overview-list">
+    <ol class="room-list">
       ${sortedRooms
         .map((r) => {
-          const pct = Math.max(12, Math.min(100, ((r.avgTemp - (minR - 0.8)) / span) * 100));
-          const color = tempColor(r.avgTemp);
           const firstSlot = r.devices[0] ? r.devices[0].slot : "";
           return `
-            <div class="room-rank-row" data-room-slot="${firstSlot}">
-              <div class="room-rank-top">
-                <span>${r.name}</span>
-                <div class="room-rank-meta">
-                  ${r.humidity != null ? `<span>${fmt(r.humidity, 0)}% rF</span>` : ""}
-                  <strong style="color:${color}">${fmt(r.avgTemp)}°C</strong>
-                </div>
-              </div>
-              <div class="room-rank-bar">
-                <div class="room-rank-fill" style="width:${pct.toFixed(1)}%;background:${color}"></div>
-              </div>
-            </div>
+            <li>
+              <button type="button" class="room-row" data-room-slot="${firstSlot}" title="${r.name} im Grundriss wählen">
+                <span class="room-dot" style="background:${tempColor(r.avgTemp)}" aria-hidden="true"></span>
+                <span class="room-name">${r.name}</span>
+                <span class="room-hum">${r.humidity != null ? `${fmt(r.humidity, 0)} %` : ""}</span>
+                <span class="room-temp">${fmt(r.avgTemp)}°</span>
+              </button>
+            </li>
           `;
         })
         .join("")}
-    </div>
+    </ol>
 
-    <div class="chart-box">
-      <div class="spark-header">
-        <span class="spark-title">Ø Wohnungstemperatur (${aptHistory.length} Messungen)</span>
-      </div>
+    <figure class="insp-chart">
+      <figcaption>Ø Wohnungstemperatur <span>${aptHistory.length} Messungen</span></figcaption>
       ${sparkline(aptHistory, "temperature", null, getEffectiveStep())}
-    </div>
-
-    <div class="siblings-bar">
-      <span class="siblings-label">Schnellwahl</span>
-      <div class="siblings-list">
-        ${devices
-          .map(
-            (d) =>
-              `<button type="button" class="sibling-chip" data-jump-slot="${d.slot}" title="${d.location || d.room}">${deviceIconSvg(d.kind === "sensor", 13)} ${fmt(d.temperature)}°</button>`
-          )
-          .join("")}
-      </div>
-    </div>
+    </figure>
   `;
 
   panel.querySelectorAll("[data-room-slot]").forEach((row) => {
@@ -120,16 +87,11 @@ export function renderOverviewInspector(panel, devices, roomStats) {
     });
   });
 
-  panel.querySelectorAll("[data-jump-slot]").forEach((btn) => {
-    btn.addEventListener("click", () => selectSlot(btn.dataset.jumpSlot));
-  });
-
   attachSparklineInteractions(panel);
 }
 
 export function renderDetails(device, allDevices) {
   const panel = document.getElementById("details");
-  const color = tempColor(device.temperature);
   const off = thermostatIsOff(device);
   const isSensor = device.kind === "sensor";
   const mInfo = modeInfo(device);
@@ -147,34 +109,35 @@ export function renderDetails(device, allDevices) {
   const minHist = histTemps.length ? Math.min(...histTemps) : null;
   const maxHist = histTemps.length ? Math.max(...histTemps) : null;
 
-  const deltaClass =
-    device.deltaTemp > 0 ? "up" : device.deltaTemp < 0 ? "down" : "";
+  const deltaClass = device.deltaTemp > 0 ? "up" : device.deltaTemp < 0 ? "down" : "";
   const deltaText =
     device.deltaTemp == null
-      ? "±0.0°C"
-      : `${device.deltaTemp > 0 ? "+" : ""}${fmt(device.deltaTemp)}°C`;
+      ? "±0,0°"
+      : `${device.deltaTemp > 0 ? "+" : ""}${fmt(device.deltaTemp)}°`;
 
-  const secondaryHero = isSensor
+  const secondary = isSensor
     ? `
-      <div class="hero-col">
-        <div class="hero-k">Rel. Luftfeuchte</div>
-        <div class="hero-v">${fmt(device.humidity, 0)}% <span class="hero-delta">${device.humidity >= 40 && device.humidity <= 60 ? "Optimal" : "Klima"}</span></div>
-        <div class="hero-sub">Komfortzone: 40% – 60% rF</div>
+      <div class="duo__col">
+        <span class="duo__k">Rel. Luftfeuchte</span>
+        <span class="duo__v">${fmt(device.humidity, 0)}<span class="unit">%</span><span class="delta">${
+          device.humidity >= 40 && device.humidity <= 60 ? "Optimal" : "Klima"
+        }</span></span>
+        <span class="duo__note">Komfortzone 40–60 % rF</span>
       </div>
     `
     : `
-      <div class="hero-col">
-        <div class="hero-k">Zieltemperatur</div>
-        <div class="hero-v">${off ? "0°C" : `${fmt(device.target_temperature)}°C`}</div>
-        <div class="hero-sub">${
+      <div class="duo__col">
+        <span class="duo__k">Zieltemperatur</span>
+        <span class="duo__v">${off ? "0" : fmt(device.target_temperature)}<span class="unit">°C</span></span>
+        <span class="duo__note">${
           off
             ? "Thermostat ausgeschaltet"
-            : device.target_temperature <= 6
-            ? "Frostschutz-Modus aktiv"
-            : `Differenz: ${fmt(roomTemp - device.target_temperature)}°C${
+            : device.target_temperature != null && device.target_temperature <= 6
+            ? "Frostschutz aktiv"
+            : `Differenz ${fmt(roomTemp - device.target_temperature)} °C${
                 device.roomTemperatureSource === "sensor" ? " · Raum-Sensor" : ""
               }`
-        }</div>
+        }</span>
       </div>
     `;
 
@@ -188,7 +151,7 @@ export function renderDetails(device, allDevices) {
         ]]),
     [
       isSensor ? "Sensortyp" : "Soll-Vorgabe",
-      isSensor ? `${device.model || "T310"} Klima` : (off ? "0.0 °C (Aus)" : `${fmt(device.target_temperature)} °C`),
+      isSensor ? `${device.model || "T310"} Klima` : off ? "0,0 °C (Aus)" : `${fmt(device.target_temperature)} °C`,
     ],
     [
       "Luftfeuchtigkeit",
@@ -197,13 +160,13 @@ export function renderDetails(device, allDevices) {
     [
       "Batteriestatus",
       device.battery != null
-        ? `<span>${fmt(device.battery, 0)} %</span><span class="mini-bar"><i style="width:${device.battery}%;background:${device.battery >= 40 ? "var(--good)" : "var(--warm)"}"></i></span>`
-        : "Netz / k.A.",
+        ? `<span>${fmt(device.battery, 0)} %</span><span class="meter" aria-hidden="true"><i style="width:${device.battery}%;background:${device.battery >= 40 ? "var(--positive)" : "var(--warm)"}"></i></span>`
+        : "Netz / k. A.",
     ],
     [
       "Funk-Signal (RSSI)",
       device.rssi != null
-        ? `<span>${device.rssi} dBm</span><span class="mini-bar"><i style="width:${rf.pct}%;background:${rf.color}"></i></span>`
+        ? `<span>${device.rssi} dBm</span><span class="meter" aria-hidden="true"><i style="width:${rf.pct}%;background:${rf.color}"></i></span>`
         : "–",
     ],
     ["Hardware / MAC", `${device.model || "Kasa"}${device.mac ? ` · ${device.mac.slice(-8)}` : ""}`],
@@ -212,84 +175,71 @@ export function renderDetails(device, allDevices) {
   const siblings = allDevices.filter((d) => d.room === device.room && d.slot !== device.slot);
 
   panel.innerHTML = `
-    <div class="details-topbar">
-      <button type="button" class="nav-mini-btn" id="btn-back-overview">← Wohnungs-Übersicht</button>
-      <div class="details-nav-btns">
-        <button type="button" class="nav-mini-btn" id="btn-prev-slot" title="Vorheriges Gerät: ${prevDevice.location || prevDevice.room}">‹ ${deviceIconSvg(prevDevice.kind === "sensor", 13)} ${prevDevice.location || prevDevice.room}</button>
-        <button type="button" class="nav-mini-btn" id="btn-next-slot" title="Nächstes Gerät: ${nextDevice.location || nextDevice.room}">${deviceIconSvg(nextDevice.kind === "sensor", 13)} ${nextDevice.location || nextDevice.room} ›</button>
+    <div class="insp-nav">
+      <button type="button" class="link-btn" id="btn-back-overview"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 3.5 5 8l4.5 4.5" /></svg><span>Übersicht</span></button>
+      <div class="insp-nav__arrows">
+        <button type="button" class="nav-arrow" id="btn-prev-slot" title="Vorheriges Gerät: ${prevDevice.location || prevDevice.room}" aria-label="Vorheriges Gerät: ${prevDevice.location || prevDevice.room}"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 3.5 5 8l4.5 4.5" /></svg><span>${prevDevice.location || prevDevice.room}</span></button>
+        <button type="button" class="nav-arrow" id="btn-next-slot" title="Nächstes Gerät: ${nextDevice.location || nextDevice.room}" aria-label="Nächstes Gerät: ${nextDevice.location || nextDevice.room}"><span>${nextDevice.location || nextDevice.room}</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 3.5 11 8l-4.5 4.5" /></svg></button>
       </div>
     </div>
 
-    <div class="details-head">
-      <div class="details-head-left">
-        <div class="details-badge ${isSensor ? "sensor" : ""}" style="background:${off ? "var(--off)" : color};color:#ffffff" title="${isSensor ? "Klima-Sensor" : "Radiator-Thermostat"}">${deviceIconSvg(isSensor, 26)}</div>
+    <header class="insp-head">
+      <div class="insp-title-row">
+        ${slotBadgeHtml(device)}
         <div>
-          <div class="details-title">${device.room}</div>
-          <div class="details-sub">
-            ${isSensor ? "Klima-Sensor" : "Radiator-Thermostat"} · ${device.location || device.name || ""}
-          </div>
+          <h2>${device.room}</h2>
+          <p class="insp-sub">${isSensor ? "Klima-Sensor" : "Radiator-Thermostat"}${device.location ? ` · ${device.location}` : ""}</p>
         </div>
+        <span class="state ${mInfo.cls}">${mInfo.short}</span>
       </div>
-      <span class="state-pill ${mInfo.cls}">${mInfo.short}</span>
+    </header>
+
+    <div class="duo">
+      <div class="duo__col">
+        <span class="duo__k">Ist-Temperatur</span>
+        <span class="duo__v">${fmt(device.temperature)}<span class="unit">°C</span><span class="delta ${deltaClass}">${deltaText}</span></span>
+        <span class="duo__note">Spanne ${fmt(minHist)}–${fmt(maxHist)} °C</span>
+      </div>
+      ${secondary}
     </div>
 
-    <div class="hero-readout">
-      <div class="hero-col">
-        <div class="hero-k">Ist-Temperatur</div>
-        <div class="hero-v">
-          <span>${fmt(device.temperature)}°C</span>
-          <span class="hero-delta ${deltaClass}">${deltaText}</span>
-        </div>
-        <div class="hero-sub">Spanne: ${fmt(minHist)}°C – ${fmt(maxHist)}°C</div>
-      </div>
-      ${secondaryHero}
-    </div>
-
-    <div class="chart-box">
-      <div class="spark-header">
-        <span class="spark-title">Temperaturverlauf (${device.history.length} Werte)</span>
-        <span class="spark-stats">Min ${fmt(minHist)}° · Max ${fmt(maxHist)}°</span>
-      </div>
+    <figure class="insp-chart chart-block">
+      <figcaption>Temperaturverlauf (${device.history.length} Werte) <span>Min ${fmt(minHist)}° · Max ${fmt(maxHist)}°</span></figcaption>
       ${sparkline(
         device.history,
         "temperature",
         device.kind === "thermostat" ? "target_temperature" : null,
         device.activeStepIndex
       )}
-    </div>
+    </figure>
 
     ${
       device.humidity != null
         ? `
-          <div class="chart-box">
-            <div class="spark-header">
-              <span class="spark-title">Luftfeuchteverlauf (%)</span>
-              <span class="spark-stats">Aktuell ${fmt(device.humidity, 0)}% rF</span>
-            </div>
+          <figure class="insp-chart chart-block">
+            <figcaption>Luftfeuchteverlauf (%) <span>Aktuell ${fmt(device.humidity, 0)} % rF</span></figcaption>
             ${sparkline(device.history, "humidity", null, device.activeStepIndex)}
-          </div>
+          </figure>
         `
         : ""
     }
 
-    <div class="metric-grid">
+    <dl class="facts">
       ${metrics
-        .map(
-          ([k, v]) => `<div class="metric"><div class="k">${k}</div><div class="v">${v}</div></div>`
-        )
+        .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`)
         .join("")}
-    </div>
+    </dl>
 
     ${
       siblings.length
         ? `
-          <div class="siblings-bar">
-            <span class="siblings-label">Im selben Raum (${device.room})</span>
-            <div class="siblings-list">
+          <div class="siblings">
+            <span class="siblings__label">Im selben Raum (${device.room})</span>
+            <div class="siblings__list">
               ${siblings
                 .map(
                   (s) =>
-                    `<button type="button" class="sibling-chip" data-sibling-slot="${s.slot}" title="${s.location || s.room}">${deviceIconSvg(s.kind === "sensor", 13)} ${s.location || s.room} · ${fmt(s.temperature)}°</button>`
+                    `<button type="button" class="sibling" data-sibling-slot="${s.slot}" title="${s.location || s.room}">${slotBadgeHtml(s, true)}<span>${s.location || s.room} · ${fmt(s.temperature)}°</span></button>`
                 )
                 .join("")}
             </div>
