@@ -285,9 +285,9 @@ svg text {
   position: relative;
   z-index: 1;
   width: 100%;
-  max-width: 1440px;
+  max-width: 1680px;
   margin-inline: auto;
-  padding: clamp(20px, 3vw, 48px) clamp(18px, 4vw, 64px) 40px;
+  padding: clamp(20px, 3vw, 48px) clamp(18px, 3.2vw, 56px) 40px;
 }
 
 /* ---------- Masthead ---------- */
@@ -548,8 +548,8 @@ svg text {
 /* ---------- Workspace ---------- */
 .workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1.68fr) minmax(300px, 0.82fr);
-  gap: clamp(28px, 4vw, 56px);
+  grid-template-columns: minmax(0, 2.05fr) minmax(300px, 0.8fr);
+  gap: clamp(24px, 3vw, 44px);
   align-items: start;
 }
 
@@ -643,7 +643,7 @@ svg text {
 
 .room-label {
   font-family: var(--font-ui);
-  font-size: 14.5px;
+  font-size: 16px;
   font-weight: 500;
   letter-spacing: 0.015em;
   fill: var(--ink);
@@ -652,7 +652,7 @@ svg text {
 
 .room-sub {
   font-family: var(--font-ui);
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 400;
   fill: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -763,19 +763,29 @@ svg text {
   fill: var(--off) !important;
 }
 
-.plan-readout {
-  pointer-events: none;
+.readout-tag {
+  cursor: pointer;
 }
 
 .plan-readout rect {
   fill: var(--paper);
   stroke: var(--line-strong);
   stroke-width: 1;
+  transition: stroke 0.18s ease, stroke-width 0.18s ease, fill 0.18s ease;
+}
+
+.readout-tag:hover rect {
+  stroke: var(--ink);
+}
+
+.readout-tag.active rect {
+  stroke: var(--primary);
+  stroke-width: 1.6;
 }
 
 .plan-readout text {
   font-family: var(--font-ui);
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 500;
   fill: var(--ink);
   text-anchor: middle;
@@ -1989,7 +1999,7 @@ svg text {
   }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   .plan-scroll {
     overflow-x: auto;
     overscroll-behavior-x: contain;
@@ -1998,13 +2008,15 @@ svg text {
   }
 
   .plan-sheet {
-    min-width: 760px;
+    min-width: 900px;
   }
 
   .plan__hint {
     display: inline;
   }
+}
 
+@media (max-width: 760px) {
   .river {
     grid-template-columns: 1fr auto;
     grid-template-areas:

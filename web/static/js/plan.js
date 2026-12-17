@@ -33,7 +33,7 @@ function buildPlan(svg) {
     const poly = el("polygon", { points: pts, class: "room" });
     const label = el("text", { class: "room-label", x: px(room.label[0]), y: py(room.label[1]) });
     label.textContent = room.name;
-    const sub = el("text", { class: "room-sub", x: px(room.label[0]), y: py(room.label[1]) + 17 });
+    const sub = el("text", { class: "room-sub", x: px(room.label[0]), y: py(room.label[1]) + 19 });
     group.append(poly, label, sub);
 
     const activate = () => {
@@ -71,13 +71,13 @@ function buildPlan(svg) {
       role: "button",
     });
 
-    group.appendChild(el("circle", { class: "heating-halo", cx, cy, r: isSensor ? 16 : 16.5 }));
-    group.appendChild(el("circle", { class: "active-ring", cx, cy, r: 15.5 }));
+    group.appendChild(el("circle", { class: "heating-halo", cx, cy, r: isSensor ? 17.5 : 18 }));
+    group.appendChild(el("circle", { class: "active-ring", cx, cy, r: 17 }));
 
     if (isSensor) {
-      group.appendChild(el("rect", { class: "marker", x: cx - 8.5, y: cy - 8.5, width: 17, height: 17, rx: 2.6 }));
+      group.appendChild(el("rect", { class: "marker", x: cx - 9.5, y: cy - 9.5, width: 19, height: 19, rx: 3 }));
     } else {
-      group.appendChild(el("circle", { class: "marker", cx, cy, r: 10 }));
+      group.appendChild(el("circle", { class: "marker", cx, cy, r: 11 }));
     }
 
     group.appendChild(deviceIcon(isSensor, cx, cy));
@@ -176,33 +176,41 @@ export function renderPlan(devices, roomStats) {
     );
     group.querySelector("title").textContent = `${slot} · ${device.room}${device.location && device.location !== device.room ? ` · ${device.location}` : ""} · ${label}`;
 
-    if (!active) return;
-
+    // ponytail: static gy>=25 placement works for all 13 fixed slots; add collision layout only if dynamic devices arrive
     const [gx, gy] = SLOT_POS[slot] || [26, 14];
     const cx = px(gx);
     const cy = py(gy);
-    const width = Math.max(44, label.length * 6.2 + 14);
-    const height = 18;
+    const width = Math.max(48, label.length * 7.1 + 14);
+    const height = 21;
     const above = gy >= 25;
     const ry = above ? cy - 27 : cy + 27;
 
+    const tag = el("g", {
+      class: `readout-tag${active ? " active" : ""}`,
+      "data-slot": slot,
+    });
     const rect = el("rect", {
       x: cx - width / 2,
       y: ry - height / 2,
       width,
       height,
-      rx: 2,
+      rx: 3,
     });
     const text = el("text", { x: cx, y: ry + 0.5 });
     text.textContent = label;
-    readout.append(rect, text);
+    tag.append(rect, text);
+    tag.addEventListener("click", () => selectSlot(slot));
+    readout.appendChild(tag);
   });
 }
 
 export function updateActiveHighlight() {
-  const active = document.querySelector(".device.active");
-  const activeRoom = active ? active.dataset.room : null;
+  const nextNode = activeSlot ? document.querySelector(`.device[data-slot="${activeSlot}"]`) : null;
+  const activeRoom = nextNode ? nextNode.dataset.room : null;
   document.querySelectorAll(".device").forEach((node) => {
+    node.classList.toggle("active", node.dataset.slot === activeSlot);
+  });
+  document.querySelectorAll(".readout-tag").forEach((node) => {
     node.classList.toggle("active", node.dataset.slot === activeSlot);
   });
   document.querySelectorAll(".room-group").forEach((group) => {

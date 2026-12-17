@@ -1,18 +1,18 @@
 export const GRID = { w: 53, h: 28 };
-export const SCALE = { x: 15.6, y: 20.5 };
-export const MARGIN = 22;
+export const SCALE = { x: 20, y: 27 };
+export const MARGIN = 24;
 export const VIEW_W = GRID.w * SCALE.x + MARGIN * 2;
 export const VIEW_H = GRID.h * SCALE.y + MARGIN * 2;
 
 export const ROOMS = [
-  { name: "Bad Groß", points: [[0, 0], [13, 0], [13, 4], [0, 4]], label: [1.0, 1.55] },
-  { name: "Küche", points: [[0, 4], [13, 4], [13, 10], [0, 10]], label: [1.0, 4.95] },
-  { name: "Wohnzimmer", points: [[0, 10], [13, 10], [13, 14], [37, 14], [37, 18], [18, 18], [18, 20], [0, 20]], label: [1.0, 11.35] },
-  { name: "Schlafzimmer", points: [[37, 14], [53, 14], [53, 18], [37, 18]], label: [38.2, 15.35] },
-  { name: "Flur", points: [[18, 18], [53, 18], [53, 20], [18, 20]], label: [34.0, 19.45] },
-  { name: "Arbeitszimmer", points: [[0, 20], [18, 20], [18, 28], [0, 28]], label: [1.0, 21.5] },
-  { name: "Bad Klein", points: [[38, 20], [53, 20], [53, 24], [38, 24]], label: [39.2, 21.45] },
-  { name: "Gästezimmer", points: [[18, 20], [38, 20], [38, 24], [53, 24], [53, 28], [18, 28]], label: [19.2, 21.5] },
+  { name: "Bad Groß", points: [[0, 0], [13, 0], [13, 4], [0, 4]], label: [0.9, 1.35] },
+  { name: "Küche", points: [[0, 4], [13, 4], [13, 10], [0, 10]], label: [0.9, 5.15] },
+  { name: "Wohnzimmer", points: [[0, 10], [13, 10], [13, 14], [37, 14], [37, 18], [18, 18], [18, 20], [0, 20]], label: [0.9, 11.2] },
+  { name: "Schlafzimmer", points: [[37, 14], [53, 14], [53, 18], [37, 18]], label: [38.1, 15.35] },
+  { name: "Flur", points: [[18, 18], [53, 18], [53, 20], [18, 20]], label: [34.0, 19.2] },
+  { name: "Arbeitszimmer", points: [[0, 20], [18, 20], [18, 28], [0, 28]], label: [0.9, 21.3] },
+  { name: "Bad Klein", points: [[38, 20], [53, 20], [53, 24], [38, 24]], label: [39.1, 21.35] },
+  { name: "Gästezimmer", points: [[18, 20], [38, 20], [38, 24], [53, 24], [53, 28], [18, 28]], label: [19.1, 21.3] },
 ];
 
 export const APARTMENT_OUTLINE = [
@@ -20,19 +20,19 @@ export const APARTMENT_OUTLINE = [
 ];
 
 export const SLOT_POS = {
-  "1": [9.2, 2.2],
-  A: [4.0, 7.7],
-  "2": [10.2, 7.7],
-  B: [4.8, 14.5],
-  "3": [18.2, 16.25],
-  "4": [28.2, 16.25],
-  "5": [45.5, 16.25],
-  "9": [46.2, 21.9],
-  C: [14.8, 24.4],
-  D: [24.4, 24.2],
-  "6": [7.5, 25.9],
-  "7": [28.5, 25.9],
-  "8": [46.2, 25.9],
+  "1": [9.5, 1.55],
+  A: [3.4, 7.5],
+  "2": [9.6, 7.5],
+  B: [4.8, 15.2],
+  "3": [18.5, 15.55],
+  "4": [28.5, 15.55],
+  "5": [47.5, 15.55],
+  "9": [47.5, 21.55],
+  C: [13.6, 23.6],
+  D: [23.2, 24.0],
+  "6": [6.8, 26.4],
+  "7": [31.2, 26.4],
+  "8": [47.5, 26.45],
 };
 
 export const SLOTS = {
